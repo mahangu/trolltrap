@@ -27,18 +27,33 @@ class Mahangu_Troll_Trap_Filters {
 	private $filters = array();
 
 	/**
+	 * Built-in filter slugs that third-party registrations cannot overwrite.
+	 *
+	 * @var string[]
+	 */
+	private static $reserved = array( 'none', 'llm' );
+
+	/**
 	 * Register a filter.
+	 *
+	 * Reserved slugs ('none', 'llm') cannot be overwritten unless $force is
+	 * true, preventing third-party code from breaking untrap or AI rendering.
 	 *
 	 * @param string        $slug     Unique slug; sanitized to [a-z0-9_-].
 	 * @param string        $name     Human-readable, translated display name.
 	 * @param callable|null $callback Transform callback, or null for an identity (no-op) filter.
 	 * @param int           $severity Escalation weight; 0 means the filter does not transform text.
+	 * @param bool          $force    Internal flag allowing registration of reserved slugs.
 	 */
-	public function register( $slug, $name, $callback = null, $severity = 1 ) {
+	public function register( $slug, $name, $callback = null, $severity = 1, $force = false ) {
 
 		$slug = sanitize_key( $slug );
 
 		if ( '' === $slug ) {
+			return;
+		}
+
+		if ( ! $force && in_array( $slug, self::$reserved, true ) ) {
 			return;
 		}
 
@@ -89,8 +104,8 @@ class Mahangu_Troll_Trap_Filters {
 	}
 
 	/**
-	 * Filters that actually transform text (severity greater than zero) — i.e.
-	 * those eligible to be a default or graylist filter. Excludes 'none'.
+	 * Filters that actually transform text (severity greater than zero).
+	 * Excludes 'none'. Includes async/non-callback filters such as 'llm'.
 	 *
 	 * @return array[]
 	 */
@@ -104,12 +119,25 @@ class Mahangu_Troll_Trap_Filters {
 	}
 
 	/**
+	 * Synchronous, algorithmic transforming filters (those with an inline
+	 * callback). Excludes 'none' and 'llm'.
+	 *
+	 * @return array[]
+	 */
+	public function algorithmic() {
+		return array_filter(
+			$this->transforming(),
+			static function ( $filter ) {
+				return null !== $filter['callback'];
+			}
+		);
+	}
+
+	/**
 	 * Transforming filters that have not been disabled via the
-	 * trolltrap_disabled_filters option. Used by every UI surface that
-	 * offers the admin a NEW filter choice (Default Filter, severity
-	 * ladder, AI fallback). Already-assigned filters continue to work via
-	 * apply() regardless of whether they appear in this list, so historical
-	 * comments tagged with a disabled filter still render correctly.
+	 * trolltrap_disabled_filters option. Already-assigned filters continue to
+	 * work via apply() regardless of whether they appear in this list, so
+	 * historical comments tagged with a disabled filter still render correctly.
 	 *
 	 * @return array[]
 	 */
@@ -119,6 +147,25 @@ class Mahangu_Troll_Trap_Filters {
 
 		return array_filter(
 			$this->transforming(),
+			static function ( $filter ) use ( $disabled ) {
+				return ! in_array( $filter['slug'], $disabled, true );
+			}
+		);
+	}
+
+	/**
+	 * Enabled algorithmic filters eligible for automatic or bulk assignment
+	 * (Default Filter, Severity Ladder, AI Fallback, Bulk "Mark as Troll",
+	 * and CLI mark). Excludes 'none' and async/billable filters like 'llm'.
+	 *
+	 * @return array[]
+	 */
+	public function assignable() {
+
+		$disabled = (array) get_option( 'trolltrap_disabled_filters', array() );
+
+		return array_filter(
+			$this->algorithmic(),
 			static function ( $filter ) use ( $disabled ) {
 				return ! in_array( $filter['slug'], $disabled, true );
 			}

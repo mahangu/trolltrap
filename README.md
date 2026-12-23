@@ -2,19 +2,23 @@
 
 Troll Trap is a WordPress plugin that selectively filters and obfuscates comments based on keywords found in them — a moderation tier between `Approved` and `Unapproved` that keeps a comment visible while making its content inaccessible to readers.
 
-> **Status: `1.0.0-alpha.8`** — an early release. The core features are in place and covered by CI across WordPress 6.5–nightly and PHP 8.0–8.3, but expect rough edges. Bug reports and feedback are very welcome.
+> **Version: `1.0.0`** — tested across WordPress 6.5–7.2 (and nightly) on PHP 8.0–8.3. Bug reports and feedback are welcome.
 
 Troll Trap's functionality is twofold.
 
 ## 1. Filter incoming comments automatically
 
-The Comment Graylist under **Settings > Discussion > Troll Trap** works like WordPress' built-in Disallowed Comment Keys, checking the content, author name, URL, email, IP address and user agent of every new comment. When a comment matches a keyword, the default Troll Trap filter is applied to it automatically.
+The Comment Graylist under **Settings > Discussion > Troll Trap** works like WordPress' built-in Disallowed Comment Keys, checking the content, author name, URL, email, IP address and user agent of every new comment (including imports via `wp_insert_comment`). When a comment matches a keyword, the default Troll Trap filter — or a graduated severity ladder based on match count — is applied to it automatically.
 
 ![The Troll Trap and Troll Trap AI settings under Settings > Discussion](.wordpress-org/screenshot-1.png)
 
-Each matched comment is transformed by one of eight built-in filters — pig latin, leetspeak, mocking case, uwu, reversed, ROT13, disemvowelled, or zalgo. Developers can register their own. An optional **AI Rewrite** filter can rewrite a comment in any style you describe (Klingon, Shakespearean, …) via the Anthropic API — opt-in, bring-your-own API key, with bounded retry and a manual regenerate.
+Each matched comment is transformed by one of eight built-in filters — pig latin, leetspeak, mocking case, uwu, reverse letters, ROT13, disemvowel (ASCII and Latin-1 accented vowels), or zalgo. Developers can register their own.
 
-A **Comment Allowlist** sits alongside the graylist for trusted authors, emails, URLs, IPs, and user-agent fragments. Matches there bypass the graylist entirely. Allowlist matching is restricted to author identity fields, so a troll cannot bypass by quoting a trusted email in their comment body.
+On **WordPress 7.0+**, an optional **AI Rewrite** filter uses the built-in WordPress AI Client API (`wp_ai_client_prompt()`) to rewrite individually assigned comments in any style you describe (Klingon, Shakespearean, …) using whichever provider you have configured under **Settings > Connectors** — no API keys are stored by Troll Trap.
+
+A **Comment Allowlist** sits alongside the graylist for trusted emails, IPs, URLs, or author names. Each entry is matched **exactly** against its own author field (never the comment body or `User-Agent` header), so trusted authors bypass the graylist without exposing substring or header-spoofing bypasses.
+
+Comments already routed to **Spam** or **Trash** (for example, spam caught by **Akismet**) are left untouched by Troll Trap so bot spam stays in Spam while Troll Trap handles human trolls.
 
 ![Trapped comments obfuscated for readers, ordinary comments left untouched](.wordpress-org/screenshot-3.png)
 
@@ -37,10 +41,12 @@ wp trolltrap reevaluate <comment-id>
 wp trolltrap reevaluate --all [--batch-size=<n>]
 wp trolltrap regenerate-ai <comment-id>
 wp trolltrap status <comment-id> [--format=<format>]
-wp trolltrap filters
-wp trolltrap stats
+wp trolltrap filters [--format=<format>]
+wp trolltrap stats [--format=<format>]
 wp trolltrap dry-run-graylist --keywords="badger,mushroom"
 wp trolltrap dry-run-allowlist --keywords="trusted@example.com"
+wp trolltrap export-settings [--file=trolltrap.json]
+wp trolltrap import-settings --file=trolltrap.json [--dry-run]
 ```
 
 `dry-run-graylist` and `dry-run-allowlist` are particularly useful for testing candidate keyword lists against existing comments before committing them to the live settings.
@@ -67,9 +73,9 @@ add_action( 'trolltrap_register_filters', function ( $registry ) {
 
 ## Requirements
 
-- WordPress 6.5 or newer
+- WordPress 6.5 or newer (WordPress 7.0+ with Settings > Connectors for optional AI Rewrite)
 - PHP 8.0 or newer
 
 ## Contributing
 
-Issues and pull requests are welcome.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the local dev loop and CI checks.

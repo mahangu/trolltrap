@@ -27,10 +27,15 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           HEADER_VERSION=$(grep -oP 'Version:\s*\K[0-9][0-9A-Za-z.\-]*' index.php | head -n1)
+          CONST_VERSION=$(grep -oP "define\(\s*'TROLLTRAP_VERSION'\s*,\s*'\K[0-9][0-9A-Za-z.\-]*" index.php | head -n1)
           README_STABLE=$(grep -oP 'Stable tag:\s*\K[0-9][0-9A-Za-z.\-]*' readme.txt | head -n1)
-          echo "Tag: $TAG | index.php: $HEADER_VERSION | readme.txt: $README_STABLE"
+          echo "Tag: $TAG | index.php: $HEADER_VERSION | TROLLTRAP_VERSION: $CONST_VERSION | readme.txt: $README_STABLE"
           if [ "$TAG" != "$HEADER_VERSION" ]; then
             echo "::error::Tag ($TAG) does not match index.php Version ($HEADER_VERSION)"
+            exit 1
+          fi
+          if [ "$TAG" != "$CONST_VERSION" ]; then
+            echo "::error::Tag ($TAG) does not match index.php TROLLTRAP_VERSION ($CONST_VERSION)"
             exit 1
           fi
           if [ "$TAG" != "$README_STABLE" ]; then

@@ -79,8 +79,7 @@ class Mahangu_Troll_Trap {
 		$this->filters = new Mahangu_Troll_Trap_Filters(); // Filter registry.
 		$this->register_default_filters();
 
-		$this->ai = new Mahangu_Troll_Trap_AI( $this->filters ); // Optional AI rewriting.
-		$this->ai->register_filter( $this->filters );
+		$this->ai = new Mahangu_Troll_Trap_AI( $this->filters ); // Optional AI rewriting via WP AI Client.
 
 		/**
 		 * Fires after the built-in filters are registered, so third-party code
@@ -108,7 +107,7 @@ class Mahangu_Troll_Trap {
 		$this->filters->register( 'rot13', __( 'ROT13', 'troll-trap' ), array( $this->convert, 'rot13' ), 2 );
 		$this->filters->register( 'disemvowel', __( 'Disemvowel', 'troll-trap' ), array( $this->convert, 'disemvowel' ), 3 );
 		$this->filters->register( 'zalgo', __( 'Zalgo', 'troll-trap' ), array( $this->convert, 'zalgo' ), 3 );
-		$this->filters->register( 'none', __( 'None', 'troll-trap' ), null, 0 );
+		$this->filters->register( 'none', __( 'None', 'troll-trap' ), null, 0, true );
 	}
 
 
@@ -128,12 +127,33 @@ class Mahangu_Troll_Trap {
 
 
 	/**
-	 * Tag a newly posted comment if it matches the Comment Graylist.
+	 * Whether a comment is in a spam or trash status that Troll Trap should
+	 * leave untouched (e.g. spam already caught by Akismet or core moderation).
 	 *
-	 * Hooks into 'comment_post' and fires whenever a new comment is posted.
+	 * @since 1.0.0
+	 * @param WP_Comment $comment Comment object.
+	 * @return bool
+	 */
+	public static function is_ignored_comment_status( $comment ) {
+
+		if ( ! $comment || ! isset( $comment->comment_approved ) ) {
+			return false;
+		}
+
+		return in_array( (string) $comment->comment_approved, array( 'spam', 'trash', 'post-trashed' ), true );
+	}
+
+
+	/**
+	 * Tag a newly inserted comment if it matches the Comment Graylist.
+	 *
+	 * Hooks into 'wp_insert_comment' and skips comments already marked as
+	 * spam or trash (such as spam caught by Akismet via pre_comment_approved),
+	 * so spam stays in the Spam queue without inflating trapped stats or
+	 * triggering unnecessary work.
 	 *
 	 * @since 0.1.0
-	 * @param int $comment_id The ID of the newly posted comment.
+	 * @param int $comment_id The ID of the newly inserted comment.
 	 */
 	public function comments_tag( $comment_id ) {
 
@@ -143,15 +163,19 @@ class Mahangu_Troll_Trap {
 			return;
 		}
 
+		// Coexist cleanly with Akismet and WordPress spam/trash queues:
+		// do not tag or trap comments already routed to spam or trash.
+		if ( self::is_ignored_comment_status( $comment ) ) {
+			return;
+		}
+
 		// An allowlist match short-circuits graylist matching: trusted
 		// commenters can mention a graylisted keyword without being trapped.
-		// Critically, this scans only the author identity fields (name, email,
-		// URL, IP, user agent) and NOT comment_content, so a troll cannot
-		// bypass by quoting a trusted email in their post body.
-		$allow_hit = self::match_keywords_in(
+		// Uses exact, field-specific matching (email, IP, URL, or author name)
+		// and excludes both comment_content and comment_agent (User-Agent).
+		$allow_hit = self::match_allowlist(
 			$comment,
-			self::allowed_from_option(),
-			self::allowlist_match_fields()
+			self::allowed_from_option()
 		);
 
 		if ( ! empty( $allow_hit ) ) {
@@ -198,10 +222,7 @@ class Mahangu_Troll_Trap {
 
 	/**
 	 * Like match_keywords, but restricted to a chosen subset of comment fields.
-	 * The graylist scans everything (including comment_content) on purpose;
-	 * the allowlist must NOT scan content, otherwise any commenter can
-	 * trivially bypass the graylist by quoting a trusted email or IP in their
-	 * comment body.
+	 * Used by the graylist matcher for substring matching across fields.
 	 *
 	 * @since 1.0.0
 	 * @param WP_Comment $comment Comment to test.
@@ -223,9 +244,7 @@ class Mahangu_Troll_Trap {
 			// Escape so a '#' in the keyword cannot break the pattern delimiter.
 			// The 'i' flag is case-insensitive and the 'u' flag makes PCRE treat
 			// the subject and pattern as UTF-8, so Unicode case-folding works
-			// (e.g. a lowercase 'cafÃÂ©' keyword matches 'CAFÃâ°'). Without 'u', PCRE
-			// operates on bytes and accented letters don't fold, letting a troll
-			// evade an accented graylist keyword by swapping its case.
+			// for accented letters as well as plain ASCII.
 			$pattern = '#' . preg_quote( $word, '#' ) . '#iu';
 
 			foreach ( (array) $fields as $field ) {
@@ -244,15 +263,107 @@ class Mahangu_Troll_Trap {
 
 
 	/**
+	 * Pure allowlist matcher: match each candidate entry exactly against the
+	 * single author identity field it corresponds to (email, IP, URL, or
+	 * author name).
+	 *
+	 * Deliberately avoids substring matching and excludes both comment_content
+	 * and comment_agent (User-Agent), so a commenter cannot bypass the graylist
+	 * by embedding a trusted token in their User-Agent header, body, or a
+	 * spoofed substring.
+	 *
+	 * @since 1.0.0
+	 * @param WP_Comment $comment Comment to test.
+	 * @param string[]   $entries Candidate allowlist entries.
+	 * @return string[] The subset of $entries that matched the comment.
+	 */
+	public static function match_allowlist( $comment, $entries ) {
+
+		$matched = array();
+
+		$author_email = isset( $comment->comment_author_email ) ? trim( (string) $comment->comment_author_email ) : '';
+		$author_ip    = isset( $comment->comment_author_IP ) ? trim( (string) $comment->comment_author_IP ) : '';
+		$author_url   = isset( $comment->comment_author_url ) ? rtrim( trim( (string) $comment->comment_author_url ), '/' ) : '';
+		$author_name  = isset( $comment->comment_author ) ? trim( (string) $comment->comment_author ) : '';
+
+		foreach ( (array) $entries as $entry ) {
+			$entry = trim( (string) $entry );
+
+			if ( '' === $entry ) {
+				continue;
+			}
+
+			// 1. Email address: exact case-insensitive match against comment_author_email only.
+			if ( false !== strpos( $entry, '@' ) ) {
+				if ( '' !== $author_email && 0 === strcasecmp( $author_email, $entry ) ) {
+					$matched[] = $entry;
+				}
+				continue;
+			}
+
+			// 2. IP address (IPv4 or IPv6): exact match against comment_author_IP only.
+			if ( false !== filter_var( $entry, FILTER_VALIDATE_IP ) ) {
+				if ( '' !== $author_ip && self::ips_match( $author_ip, $entry ) ) {
+					$matched[] = $entry;
+				}
+				continue;
+			}
+
+			// 3. URL: exact case-insensitive match (ignoring trailing slash) against comment_author_url only.
+			if ( 0 === stripos( $entry, 'http://' ) || 0 === stripos( $entry, 'https://' ) ) {
+				$normalized_entry = rtrim( $entry, '/' );
+				if ( '' !== $author_url && 0 === strcasecmp( $author_url, $normalized_entry ) ) {
+					$matched[] = $entry;
+				}
+				continue;
+			}
+
+			// 4. Author display name: exact case-insensitive match against comment_author only.
+			if ( '' !== $author_name && 0 === strcasecmp( $author_name, $entry ) ) {
+				$matched[] = $entry;
+			}
+		}
+
+		return $matched;
+	}
+
+
+	/**
+	 * Compare two IP addresses for exact equality, normalizing IPv6 forms via
+	 * inet_pton() when both are valid IPs.
+	 *
+	 * @param string $left  First IP address.
+	 * @param string $right Second IP address.
+	 * @return bool
+	 */
+	private static function ips_match( $left, $right ) {
+
+		if ( $left === $right ) {
+			return true;
+		}
+
+		if ( function_exists( 'inet_pton' ) ) {
+			$left_bin  = @inet_pton( $left ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid IP strings simply return false.
+			$right_bin = @inet_pton( $right ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid IP strings simply return false.
+
+			if ( false !== $left_bin && false !== $right_bin ) {
+				return $left_bin === $right_bin;
+			}
+		}
+
+		return false;
+	}
+
+
+	/**
 	 * Comment fields the allowlist may match against. Deliberately excludes
-	 * comment_content, otherwise a troll could bypass the graylist by quoting
-	 * a trusted identifier (email, IP, URL, name) in their comment body.
+	 * comment_content and comment_agent (User-Agent).
 	 *
 	 * @return string[]
 	 */
 	public static function allowlist_match_fields() {
 
-		return array( 'comment_author', 'comment_author_email', 'comment_author_url', 'comment_author_IP', 'comment_agent' );
+		return array( 'comment_author', 'comment_author_email', 'comment_author_url', 'comment_author_IP' );
 	}
 
 
@@ -269,7 +380,7 @@ class Mahangu_Troll_Trap {
 
 
 	/**
-	 * Parse the stored allowlist option (one keyword/email/IP per line) into a
+	 * Parse the stored allowlist option (one email/IP/URL/name per line) into a
 	 * clean array, dropping empty lines and whitespace.
 	 *
 	 * @return string[]
@@ -305,6 +416,10 @@ class Mahangu_Troll_Trap {
 	 * Decide which filter a comment receives, given how many distinct graylist
 	 * keywords it matched.
 	 *
+	 * Only synchronous algorithmic filters are eligible for automatic graylist
+	 * assignment so an import or graylist wave cannot trigger mass billable AI
+	 * rewrites.
+	 *
 	 * With graduated severity disabled, any match applies the single default
 	 * filter. With it enabled, the configured ladder maps the match count to a
 	 * filter (the third rung covers "3 or more").
@@ -319,17 +434,21 @@ class Mahangu_Troll_Trap {
 			return 'none';
 		}
 
+		$algorithmic = array_keys( $this->filters->algorithmic() );
+
 		if ( '1' === (string) get_option( 'trolltrap_graduated_enabled', '0' ) ) {
 
 			$ladder = get_option( 'trolltrap_severity_ladder', self::default_severity_ladder() );
 			$rung   = min( $match_count, 3 );
 
-			if ( is_array( $ladder ) && isset( $ladder[ $rung ] ) && $this->filters->has( $ladder[ $rung ] ) ) {
+			if ( is_array( $ladder ) && isset( $ladder[ $rung ] ) && in_array( $ladder[ $rung ], $algorithmic, true ) ) {
 				return $ladder[ $rung ];
 			}
 		}
 
-		return get_option( 'trolltrap_default_filter', 'piglatin' );
+		$default = (string) get_option( 'trolltrap_default_filter', 'piglatin' );
+
+		return in_array( $default, $algorithmic, true ) ? $default : 'piglatin';
 	}
 
 

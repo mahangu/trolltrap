@@ -62,9 +62,9 @@ class Mahangu_Troll_Trap_Settings {
 
 
 	/**
-	 * Render the Troll Trap dashboard widget body. Reads commentmeta directly
-	 * in one GROUP BY plus one allowlist count, so the widget stays cheap
-	 * even on sites with a long comment history.
+	 * Render the Troll Trap dashboard widget body. Reads commentmeta joined
+	 * with comments in one GROUP BY plus one allowlist count, excluding spam
+	 * and trashed comments so Akismet spam never inflates trapped counts.
 	 */
 	public function render_dashboard_widget() {
 
@@ -72,7 +72,7 @@ class Mahangu_Troll_Trap_Settings {
 
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT meta_value AS filter_slug, COUNT(*) AS comment_count FROM {$wpdb->commentmeta} WHERE meta_key = %s AND meta_value != %s GROUP BY meta_value ORDER BY comment_count DESC",
+				"SELECT m.meta_value AS filter_slug, COUNT(*) AS comment_count FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE m.meta_key = %s AND m.meta_value != %s AND c.comment_approved NOT IN ( 'spam', 'trash', 'post-trashed' ) GROUP BY m.meta_value ORDER BY comment_count DESC",
 				'_trolltrap_filter',
 				'none'
 			),
@@ -81,7 +81,7 @@ class Mahangu_Troll_Trap_Settings {
 
 		$allowlisted = (int) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM {$wpdb->commentmeta} WHERE meta_key = %s",
+				"SELECT COUNT(*) FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE m.meta_key = %s AND c.comment_approved NOT IN ( 'spam', 'trash', 'post-trashed' )",
 				'_trolltrap_allowed'
 			)
 		);
@@ -155,7 +155,11 @@ class Mahangu_Troll_Trap_Settings {
 		register_setting(
 			'discussion',
 			'trolltrap_words',
-			array( 'sanitize_callback' => 'sanitize_textarea_field' )
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => 'sanitize_textarea_field',
+				'default'           => '',
+			)
 		);
 
 		add_settings_field(
@@ -169,7 +173,11 @@ class Mahangu_Troll_Trap_Settings {
 		register_setting(
 			'discussion',
 			'trolltrap_allowed',
-			array( 'sanitize_callback' => 'sanitize_textarea_field' )
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => 'sanitize_textarea_field',
+				'default'           => '',
+			)
 		);
 
 		add_settings_field(
@@ -183,7 +191,11 @@ class Mahangu_Troll_Trap_Settings {
 		register_setting(
 			'discussion',
 			'trolltrap_default_filter',
-			array( 'sanitize_callback' => array( $this, 'sanitize_default_filter' ) )
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => array( $this, 'sanitize_default_filter' ),
+				'default'           => 'piglatin',
+			)
 		);
 
 		add_settings_field(
@@ -253,7 +265,8 @@ class Mahangu_Troll_Trap_Settings {
 
 	public function sanitize_default_filter( $value ) {
 
-		$allowed = array_keys( $this->filters->transforming() );
+		$value   = sanitize_key( (string) $value );
+		$allowed = array_keys( $this->filters->algorithmic() );
 
 		return in_array( $value, $allowed, true ) ? $value : 'piglatin';
 	}
@@ -261,7 +274,7 @@ class Mahangu_Troll_Trap_Settings {
 
 	/**
 	 * Sanitize the disabled-filters list: keep only slugs of currently
-	 * registered transforming filters. Drops anything else.
+	 * registered algorithmic filters. Drops anything else.
 	 *
 	 * @param mixed $value Raw option value.
 	 * @return string[]
@@ -272,11 +285,11 @@ class Mahangu_Troll_Trap_Settings {
 			return array();
 		}
 
-		$known = array_keys( $this->filters->transforming() );
+		$known = array_keys( $this->filters->algorithmic() );
 		$out   = array();
 
 		foreach ( $value as $slug ) {
-			$slug = sanitize_key( $slug );
+			$slug = sanitize_key( (string) $slug );
 			if ( '' !== $slug && in_array( $slug, $known, true ) && ! in_array( $slug, $out, true ) ) {
 				$out[] = $slug;
 			}
@@ -286,7 +299,7 @@ class Mahangu_Troll_Trap_Settings {
 	}
 
 
-		/**
+	/**
 	 * Sanitize the graduated-severity toggle to '1' or '0'.
 	 *
 	 * @param mixed $value Raw option value.
@@ -300,19 +313,19 @@ class Mahangu_Troll_Trap_Settings {
 
 	/**
 	 * Sanitize the graduated-severity ladder: each of the three rungs must map
-	 * to a registered transforming filter, falling back to the default ladder.
+	 * to a registered algorithmic filter, falling back to the default ladder.
 	 *
 	 * @param mixed $value Raw option value.
 	 * @return array<int,string>
 	 */
 	public function sanitize_severity_ladder( $value ) {
 
-		$allowed = array_keys( $this->filters->transforming() );
+		$allowed = array_keys( $this->filters->algorithmic() );
 		$default = Mahangu_Troll_Trap::default_severity_ladder();
 		$clean   = array();
 
 		foreach ( array( 1, 2, 3 ) as $rung ) {
-			$slug           = ( is_array( $value ) && isset( $value[ $rung ] ) ) ? sanitize_key( $value[ $rung ] ) : '';
+			$slug           = ( is_array( $value ) && isset( $value[ $rung ] ) ) ? sanitize_key( (string) $value[ $rung ] ) : '';
 			$clean[ $rung ] = in_array( $slug, $allowed, true ) ? $slug : $default[ $rung ];
 		}
 
@@ -338,7 +351,7 @@ class Mahangu_Troll_Trap_Settings {
 
 		printf(
 			'<p><label for="trolltrap_allowed">%s</label></p>',
-			esc_html__( 'Trusted authors, emails, URLs, IP addresses, or user-agent fragments that should never be trapped. Matched only against the comment author identity, not the comment body, so a troll cannot bypass the graylist by quoting a trusted email. One entry per line.', 'troll-trap' )
+			esc_html__( 'Trusted email addresses, IP addresses, URLs, or author names that should never be trapped. Each line is matched exactly against its own author field — never against the comment body or User-Agent header. Note: comment author fields are not verified authentication, so prefer IP addresses or private identifiers when possible. One entry per line.', 'troll-trap' )
 		);
 
 		printf(
@@ -362,7 +375,7 @@ class Mahangu_Troll_Trap_Settings {
 		// previous selection in place.
 		print '<input type="hidden" name="trolltrap_disabled_filters[]" value="">';
 
-		foreach ( $this->filters->transforming() as $filter ) {
+		foreach ( $this->filters->algorithmic() as $filter ) {
 
 			$is_disabled = in_array( $filter['slug'], $disabled, true );
 
@@ -387,7 +400,7 @@ class Mahangu_Troll_Trap_Settings {
 
 		print '<select name="trolltrap_default_filter" id="trolltrap_default_filter" style="display: block;">';
 
-		foreach ( $this->filters->enabled() as $filter ) {
+		foreach ( $this->filters->assignable() as $filter ) {
 
 			if ( $filter['slug'] === $stored_filter ) {
 
@@ -415,13 +428,9 @@ class Mahangu_Troll_Trap_Settings {
 
 
 	/**
-	 * Render a preview table showing each transforming filter applied to a
+	 * Render a preview table showing each assignable filter applied to a
 	 * sample sentence. Helps administrators pick a default filter without
 	 * having to trap a comment to see what each one does.
-	 *
-	 * The 'llm' filter is skipped because it has no inline callback; its
-	 * output is generated per comment by the Anthropic API and cannot be
-	 * previewed statically.
 	 */
 	private function render_filter_preview_table() {
 
@@ -442,7 +451,7 @@ class Mahangu_Troll_Trap_Settings {
 			esc_html__( 'Preview', 'troll-trap' )
 		);
 
-		foreach ( $this->filters->enabled() as $filter ) {
+		foreach ( $this->filters->assignable() as $filter ) {
 
 			if ( null === $filter['callback'] ) {
 				continue;
@@ -493,7 +502,7 @@ class Mahangu_Troll_Trap_Settings {
 			printf( '<p><label>%s &nbsp;&rarr;&nbsp; ', esc_html( $label ) );
 			printf( '<select name="trolltrap_severity_ladder[%d]">', (int) $rung );
 
-			foreach ( $this->filters->enabled() as $filter ) {
+			foreach ( $this->filters->assignable() as $filter ) {
 				if ( $filter['slug'] === $selected_slug ) {
 					printf(
 						'<option value="%1$s" selected="selected">%2$s</option>',
@@ -540,7 +549,7 @@ class Mahangu_Troll_Trap_Settings {
 		if ( 'mark_as_troll' === $doaction ) {
 
 			$default_filter = get_option( 'trolltrap_default_filter', 'piglatin' );
-			$allowed        = array_keys( $this->filters->transforming() );
+			$allowed        = array_keys( $this->filters->algorithmic() );
 			if ( ! in_array( $default_filter, $allowed, true ) ) {
 				$default_filter = 'piglatin';
 			}
@@ -563,6 +572,8 @@ class Mahangu_Troll_Trap_Settings {
 					// the current content if the comment is re-tagged 'llm',
 					// and so a stale rewrite cannot survive a move off 'llm'.
 					delete_comment_meta( $cid, '_trolltrap_llm_text' );
+					delete_comment_meta( $cid, '_trolltrap_llm_source_hash' );
+					delete_comment_meta( $cid, '_trolltrap_llm_attempts' );
 					$tt->comments_tag( $cid );
 				}
 			}
@@ -652,11 +663,19 @@ class Mahangu_Troll_Trap_Settings {
 
 	public function admin_column_output( $colname, $comment_id ) {
 
-		$comment_meta = get_comment_meta( $comment_id, '_trolltrap_filter', true );
+		if ( 'trolltrap' !== $colname ) {
+			return;
+		}
 
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only pagination values used to rebuild the form's return URL.
-		$paged = isset( $_GET['paged'] ) ? absint( $_GET['paged'] ) : 0;
-		$p     = isset( $_GET['p'] ) ? absint( $_GET['p'] ) : 0;
+		$comment_meta = (string) get_comment_meta( $comment_id, '_trolltrap_filter', true );
+		if ( '' === $comment_meta ) {
+			$comment_meta = 'none';
+		}
+
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only pagination/filter values used to rebuild the form's return URL.
+		$paged          = isset( $_GET['paged'] ) ? absint( $_GET['paged'] ) : 0;
+		$p              = isset( $_GET['p'] ) ? absint( $_GET['p'] ) : 0;
+		$comment_status = isset( $_GET['comment_status'] ) ? sanitize_key( wp_unslash( $_GET['comment_status'] ) ) : '';
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 		printf(
@@ -715,6 +734,13 @@ class Mahangu_Troll_Trap_Settings {
 			'<input type="hidden" name="p" value="%d">',
 			(int) $p
 		);
+
+		if ( '' !== $comment_status ) {
+			printf(
+				'<input type="hidden" name="comment_status" value="%s">',
+				esc_attr( $comment_status )
+			);
+		}
 
 		print '</form>';
 
@@ -781,6 +807,12 @@ class Mahangu_Troll_Trap_Settings {
 				printf( '<input type="hidden" name="comment_id" value="%d">', (int) $comment_id );
 				printf( '<input type="hidden" name="paged" value="%d">', (int) $paged );
 				printf( '<input type="hidden" name="p" value="%d">', (int) $p );
+				if ( '' !== $comment_status ) {
+					printf(
+						'<input type="hidden" name="comment_status" value="%s">',
+						esc_attr( $comment_status )
+					);
+				}
 				printf(
 					'<button type="submit" class="button-link">%s</button>',
 					esc_html__( 'Regenerate AI rewrite', 'troll-trap' )
@@ -822,17 +854,7 @@ class Mahangu_Troll_Trap_Settings {
 
 		update_comment_meta( $comment_id, '_trolltrap_filter', $filter );
 
-		$redirect = admin_url( 'edit-comments.php' );
-		$paged    = isset( $_POST['paged'] ) ? absint( $_POST['paged'] ) : 0;
-		$p        = isset( $_POST['p'] ) ? absint( $_POST['p'] ) : 0;
-		if ( $paged ) {
-			$redirect = add_query_arg( 'paged', $paged, $redirect );
-		}
-		if ( $p ) {
-			$redirect = add_query_arg( 'p', $p, $redirect );
-		}
-
-		wp_safe_redirect( $redirect );
+		wp_safe_redirect( $this->comments_redirect_url() );
 		exit;
 	}
 
@@ -870,17 +892,38 @@ class Mahangu_Troll_Trap_Settings {
 			delete_comment_meta( $comment_id, '_trolltrap_llm_text' );
 		}
 
-		$redirect = admin_url( 'edit-comments.php' );
-		$paged    = isset( $_POST['paged'] ) ? absint( $_POST['paged'] ) : 0;
-		$p        = isset( $_POST['p'] ) ? absint( $_POST['p'] ) : 0;
+		wp_safe_redirect( $this->comments_redirect_url() );
+		exit;
+	}
+
+
+	/**
+	 * Build the edit-comments.php redirect URL preserving pagination, post
+	 * filter, and comment_status from the POST submission.
+	 *
+	 * Callers verify the admin nonce before invoking this helper.
+	 *
+	 * @return string
+	 */
+	private function comments_redirect_url() {
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Caller verified the admin nonce before calling this helper.
+		$redirect       = admin_url( 'edit-comments.php' );
+		$paged          = isset( $_POST['paged'] ) ? absint( $_POST['paged'] ) : 0;
+		$p              = isset( $_POST['p'] ) ? absint( $_POST['p'] ) : 0;
+		$comment_status = isset( $_POST['comment_status'] ) ? sanitize_key( wp_unslash( $_POST['comment_status'] ) ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
 		if ( $paged ) {
 			$redirect = add_query_arg( 'paged', $paged, $redirect );
 		}
 		if ( $p ) {
 			$redirect = add_query_arg( 'p', $p, $redirect );
 		}
+		if ( '' !== $comment_status ) {
+			$redirect = add_query_arg( 'comment_status', $comment_status, $redirect );
+		}
 
-		wp_safe_redirect( $redirect );
-		exit;
+		return $redirect;
 	}
 }

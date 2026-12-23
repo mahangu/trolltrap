@@ -2,9 +2,9 @@
 Contributors: mahangu
 Tags: comments, comment-moderation, moderation, anti-spam, troll
 Requires at least: 6.5
-Tested up to: 7.0
+Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 1.0.0-alpha.8
+Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,9 +18,9 @@ Instead of deleting or hiding a troll's comment, Troll Trap transforms its text 
 
 = Two ways to use it =
 
-1. **Keyword graylist (automatic).** Maintain a list of keywords under Settings &gt; Discussion &gt; Troll Trap. When an incoming comment matches a keyword in its content, author name, URL, email, IP address, or user agent, the default Troll Trap filter is applied to it automatically. The graylist works like WordPress' built-in disallowed-comment list, but obfuscates instead of blocks.
+1. **Keyword graylist (automatic).** Maintain a list of keywords under Settings &gt; Discussion &gt; Troll Trap. When an incoming comment matches a keyword in its content, author name, URL, email, IP address, or user agent, the default Troll Trap filter (or a graduated severity ladder) is applied to it automatically. The graylist works like WordPress' built-in disallowed-comment list, but obfuscates instead of blocks.
 
-2. **Manual filters (per comment).** From the Comments admin screen you can apply a filter to any individual comment, or use the **Mark as Troll** and **Untrap** bulk actions to filter or clear many comments at once.
+2. **Manual filters (per comment).** From the Comments admin screen you can apply a filter to any individual comment, or use the **Mark as Troll**, **Untrap**, and **Re-evaluate against graylist** bulk actions to manage many comments at once.
 
 = Built-in filters =
 
@@ -30,10 +30,18 @@ Instead of deleting or hiding a troll's comment, Troll Trap transforms its text 
 * **uwu** — softens the text by turning r and l into w.
 * **Reverse Letters** — reverses the letters of each word.
 * **ROT13** — applies the ROT13 letter cipher.
-* **Disemvowel** — strips the vowels, leaving text that is readable, but only slowly.
+* **Disemvowel** — strips ASCII and Latin-1 accented vowels, leaving text that is readable, but only slowly.
 * **Zalgo** — decorates the text with combining marks into "cursed" text.
 
 Developers can register custom filters on the `trolltrap_register_filters` action.
+
+= Works alongside Akismet =
+
+Akismet handles automated spam; Troll Trap handles human trolls. Comments routed to Spam or Trash (including spam caught by Akismet) are left alone by Troll Trap — they are not graylist-tagged, do not trigger AI rewrites, and do not inflate trapped-comment statistics.
+
+= Optional AI Rewrite (WordPress 7.0+) =
+
+On WordPress 7.0 or newer, you can optionally enable **AI Rewrite** using the built-in WordPress AI Client API (`wp_ai_client_prompt()`). Troll Trap never stores API keys or talks directly to a specific vendor — it uses whichever provider (Anthropic, OpenAI, Google, or a custom connector) you have configured under **Settings &gt; Connectors**.
 
 == Installation ==
 
@@ -49,7 +57,11 @@ No. Troll Trap never deletes or hides comments. It transforms the displayed text
 
 = Does it send my comments anywhere? =
 
-Not by default. The eight built-in filters run entirely on your own server. The optional AI Rewrite feature is the one exception: when you enable it and supply an Anthropic API key, the content of a comment assigned the AI filter is sent to the Anthropic API (api.anthropic.com) to be rewritten, and usage is billed to your Anthropic account. AI Rewrite is off unless you turn it on.
+Not by default. The eight built-in filters run entirely on your own server. The optional AI Rewrite feature (WordPress 7.0+) is off unless you turn it on; when enabled, comments you manually assign the AI filter are sent through WordPress' built-in AI Client API to the provider you configured under Settings &gt; Connectors.
+
+= Does it work with Akismet? =
+
+Yes. Troll Trap leaves comments flagged as spam or trash untouched so Akismet can handle bot/link spam while Troll Trap handles human trolls.
 
 = Who can apply or clear filters? =
 
@@ -63,20 +75,20 @@ Only users who can moderate comments (Editors and Administrators by default).
 
 == Changelog ==
 
-= 1.0.0-alpha.8 =
-* Tag comments created via wp_insert_comment() as well as the normal wp_new_comment() path, so import and migration plugins no longer slip through the graylist untagged.
-* Transform the comment text at priority 8 on comment_text, ahead of WordPress' own formatting filters, so filters like Disemvowel operate on the raw content instead of HTML-wrapped markup (no more mangled vowels inside links or paragraph tags).
-* Disemvowel now strips common Latin-1 accented vowels (café, über, naïve, ...) as well as plain ASCII ones, so switching to a diacritic no longer preserves a troll's vowels.
-* Rename the "Reverse Words" filter to "Reverse Letters" to match what it actually does (reverse the letters within each word).
-* Disemvowel now also strips the AE ligature (Ã/Ã¦) and O-with-stroke (Ã/Ã¸), closing a gap where Danish/Norwegian vowels survived.
-* Add the UTF-8 (u) flag to graylist keyword matching, so accented keywords match regardless of case (a lowercase cafÃ© keyword now catches CAFÃ) and cannot be evaded by swapping an accented letter's case.
-* Sanitize AI rewrites with comment-context KSES instead of wp_kses_post, so a prompt-injected rewrite cannot plant <img> tracking pixels or other post-only markup that normal comments are never allowed to contain.
-* Apply the comment_text transform on admin-ajax.php requests too, so comments rendered through AJAX handlers (load-more, infinite scroll) are obfuscated for readers like everywhere else.
-* Fix two orphaned docblocks whose text had drifted onto the wrong method.
-* Add .omc/ and .claude/ to the ignore/distignore lists so local agent state never ships in the distribution zip.
+= 1.0.0 =
+* First stable release.
+* Migrate optional AI Rewrite to the WordPress 7.0+ Core AI Client API (wp_ai_client_prompt() and Settings > Connectors) — provider-agnostic, with no API keys stored by Troll Trap, while keeping all eight built-in filters compatible with WordPress 6.5+.
+* Coexist cleanly with Akismet and WordPress spam/trash queues: skip graylist tagging and AI scheduling for spam/trashed comments, exclude them from Dashboard widget and CLI stats, and guard the Comments admin column against colliding with other plugins' custom columns.
+* Fix untagged/pre-existing comments displaying as trapped in the Comments admin column, and preserve comment_status filters on redirect.
+* Harden the Comment Allowlist: drop spoofable User-Agent matching and enforce exact, field-specific matching for emails, IPs, URLs, and author names.
+* Prevent the AI filter from leaking into automatic/bulk assignment surfaces (Default Filter, Severity Ladder, Bulk Mark as Troll, CLI mark), and protect reserved filter slugs ('none', 'llm') from third-party overwrites.
+* Tag comments inserted via wp_insert_comment(), run comment_text transforms at priority 8 (before make_clickable/wpautop) including on admin-ajax requests, and sanitize AI rewrites with comment-context KSES.
+* Expand Disemvowel to strip Latin-1 accented vowels, AE ligatures, and O-with-stroke (memoized for performance), enable UTF-8 case folding in graylist matching, and rename "Reverse Words" to "Reverse Letters".
+* Avoid invalidating cached AI rewrites on status-only comment edits (compare comment content hash), add a cron lock against duplicate concurrent rewrites, and sanitize every option in wp trolltrap import-settings.
+* Verify TROLLTRAP_VERSION in the release workflow and confirm compatibility through WordPress 7.2.
 
 = 1.0.0-alpha.7 =
-* Add wp trolltrap export-settings and import-settings (with --dry-run) so the plugin's configuration can be round-tripped between sites or saved as a backup. The Anthropic API key is deliberately excluded from exports.
+* Add wp trolltrap export-settings and import-settings (with --dry-run) so the plugin's configuration can be round-tripped between sites or saved as a backup.
 * README.md and a new CONTRIBUTING.md cover the current feature set, dev workflow, and release process.
 
 = 1.0.0-alpha.6 =
@@ -86,12 +98,11 @@ Only users who can moderate comments (Editors and Administrators by default).
 * Add wp trolltrap dry-run-allowlist mirroring the existing graylist dry-run, for testing trusted-author candidates without saving them.
 
 = 1.0.0-alpha.5 =
-* Add a Comment Allowlist that lets trusted authors, emails, URLs, IPs, or user-agent fragments bypass the graylist entirely. Matched only against author identity, never the comment body, so it cannot be bypassed by quoting a trusted identifier in a comment.
-* Add a Disabled Filters section so admins can hide individual transforms (zalgo, uwu, etc.) from the Default Filter, Severity Ladder, AI Fallback, and Mark-as-Troll choices. Already-tagged comments keep rendering.
-* Invalidate the cached AI rewrite automatically when an administrator edits a comment that is on the AI filter, so the rendered text catches up with the edit.
+* Add a Comment Allowlist that lets trusted authors bypass the graylist.
+* Add a Disabled Filters section so admins can hide individual transforms from the Default Filter, Severity Ladder, AI Fallback, and Mark-as-Troll choices. Already-tagged comments keep rendering.
+* Invalidate the cached AI rewrite automatically when an administrator edits a comment that is on the AI filter.
 
 = 1.0.0-alpha.4 =
-* Honor the Anthropic Retry-After header on AI rewrite retries so the backoff respects what the API asks for.
 * Add wp trolltrap reevaluate --all for site-wide re-evaluation against the current graylist, keyset-paginated to survive concurrent deletes.
 * Let the "Send a test rewrite" panel take a custom sample sentence so admins can test their own input through the configured style.
 * Add wp trolltrap dry-run-graylist for read-only previewing of which existing comments a candidate keyword list would trap.
@@ -101,7 +112,7 @@ Only users who can moderate comments (Editors and Administrators by default).
 = 1.0.0-alpha.3 =
 * Add a per-comment "Regenerate AI rewrite" button in the Troll Trap Filter column so a stuck or off-style rewrite can be redone without touching anything else.
 * Add a matching wp trolltrap regenerate-ai &lt;comment-id&gt; WP-CLI command.
-* Retry AI rewrites automatically on transient API failures (429, 408, 5xx, network errors) with bounded backoff (60s, 300s, 900s, max 3 attempts).
+* Retry AI rewrites automatically on transient API failures with bounded backoff.
 * Surface the new "AI rewrite failed after retries" state in the Comments column and in wp trolltrap status, with a clear hint to use Regenerate.
 * Harden per-comment admin-post endpoints by requiring POST.
 
@@ -109,7 +120,7 @@ Only users who can moderate comments (Editors and Administrators by default).
 * Preview every registered filter, applied to a sample sentence, beneath the Default Filter selector on Settings &gt; Discussion.
 * Surface the matched graylist keywords (not just the count) for each trapped comment on the Comments admin screen.
 * Show whether an AI rewrite is ready or pending under the filter dropdown for comments assigned the AI filter.
-* Add a "Re-evaluate against graylist" bulk action on the Comments screen, so updated graylist rules can be applied retroactively. Drops any cached AI rewrite for the re-evaluated comments.
+* Add a "Re-evaluate against graylist" bulk action on the Comments screen, so updated graylist rules can be applied retroactively.
 * Add a "Settings" shortcut on the Plugins screen that jumps to the Troll Trap section under Settings &gt; Discussion.
 * Add WP-CLI commands: wp trolltrap mark, untrap, reevaluate, status, filters.
 * Fix the author name spelling in the plugin header.
@@ -123,4 +134,4 @@ Only users who can moderate comments (Editors and Administrators by default).
 * Eight built-in filters: Piglatin, Leetspeak, Mocking Case, uwu, Reverse Letters, ROT13, Disemvowel and Zalgo — each multibyte- and whitespace-safe.
 * A filter registry with a trolltrap_register_filters action for registering custom filters.
 * Optional graduated severity: escalate the filter by how many graylist keywords a comment matches.
-* Optional AI Rewrite filter: rewrites a trapped comment in a configurable style (Klingon, Shakespearean, ...) via the Anthropic API — opt-in, bring-your-own API key.
+* Optional AI Rewrite filter.
