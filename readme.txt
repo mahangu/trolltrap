@@ -12,36 +12,42 @@ Selectively filter and obfuscate comments based on keywords — a moderation tie
 
 == Description ==
 
-Troll Trap adds a moderation level that sits between "Approved" and "Unapproved": it keeps a comment **visible** on your site while making its content **inaccessible** to readers.
-
-Instead of deleting or hiding a troll's comment, Troll Trap transforms its text — so the comment stays on the public record, but the sting is gone.
+Troll Trap adds a moderation tier between "Approved" and "Unapproved": instead of forcing an all-or-nothing choice between leaving abuse untouched or deleting it outright, Troll Trap lets you collapse, shadow-hide, obfuscate, or AI-rewrite comments while preserving the original text in the database.
 
 = Two ways to use it =
 
-1. **Keyword graylist (automatic).** Maintain a list of keywords under Settings &gt; Discussion &gt; Troll Trap. When an incoming comment matches a keyword in its content, author name, URL, email, IP address, or user agent, the default Troll Trap filter (or a graduated severity ladder) is applied to it automatically. The graylist works like WordPress' built-in disallowed-comment list, but obfuscates instead of blocks.
+1. **Keyword graylist (automatic).** Maintain a list of keywords, emails, or IPs under Settings &gt; Discussion &gt; Troll Trap. When an incoming comment matches in its content, author name, URL, email, IP address, or user agent — even when split across HTML tags, HTML entities, zero-width characters, or combining accents — the default Troll Trap filter (or a graduated severity ladder) is applied automatically. Moderators are exempt by default, and non-comment types (such as WooCommerce order notes) are left untouched.
 
-2. **Manual filters (per comment).** From the Comments admin screen you can apply a filter to any individual comment, or use the **Mark as Troll**, **Untrap**, and **Re-evaluate against graylist** bulk actions to manage many comments at once.
+2. **Manual triage (per comment and bulk).** Filter directly to the **Trapped** tab on the Comments admin screen, switch any comment's filter in place via AJAX with an accessible Apply button, graylist a repeat offender's email or IP in one click with **Graylist author**, or use the **Mark as Troll**, **Untrap**, and **Re-evaluate against graylist** bulk actions.
 
 = Built-in filters =
 
+* **Collapse (disclosure)** — brand-safe moderation: wraps the comment in an accessible `&lt;details&gt;` disclosure toggle ("Comment collapsed by moderation — click to view") with `data-nosnippet`.
+* **Shadow-hide (author only)** — hides the comment from all other readers and RSS feeds while keeping it visible to the original author (via user ID or commenter cookie) and moderators.
 * **Piglatin** — converts the comment to pig latin.
 * **Leetspeak** — swaps letters for numerals (l33t 5p34k).
 * **Mocking Case** — aLtErNaTeS tHe CaSe of every letter.
 * **uwu** — softens the text by turning r and l into w.
 * **Reverse Letters** — reverses the letters of each word.
 * **ROT13** — applies the ROT13 letter cipher.
-* **Disemvowel** — strips ASCII and Latin-1 accented vowels, leaving text that is readable, but only slowly.
-* **Zalgo** — decorates the text with combining marks into "cursed" text.
+* **Disemvowel** — strips ASCII and Latin-1 accented vowels (including NFD decomposed forms), leaving text that is readable, but only slowly.
+* **Zalgo** — decorates the text with combining marks into "cursed" text (automatically hidden from screen readers via `aria-hidden="true"` when wrapped with a moderation notice; can be disabled in Settings).
 
-Developers can register custom filters on the `trolltrap_register_filters` action.
+Developers can register custom filters on the `trolltrap_register_filters` action, customize notices/summaries via filters, and hook `trolltrap_comment_filter_changed` or `trolltrap_ai_rewrite_cached` for page-cache invalidation.
+
+= Built for accessibility, SEO, and production scale =
+
+* **Accessibility &amp; SEO:** Trapped comments include an optional reader-facing moderation notice (always available to screen readers), mark garbled transforms `aria-hidden="true"`, and add `data-nosnippet` so obfuscated text stays out of search snippets. Allowed comment HTML (`&lt;a&gt;`, `&lt;blockquote&gt;`, `&lt;strong&gt;`, etc.) is preserved intact.
+* **Excerpts &amp; RSS:** Trapped comments are also filtered in comment excerpts (Latest Comments block / widget) and RSS comment feeds (`/comments/feed/`).
+* **Scale &amp; Privacy:** Clean comments leave zero rows in `wp_commentmeta` (sparse meta), dashboard stats are cached in transients with automatic invalidation, and WordPress Privacy Policy Guide and Personal Data Eraser tools are supported out of the box.
 
 = Works alongside Akismet =
 
-Akismet handles automated spam; Troll Trap handles human trolls. Comments routed to Spam or Trash (including spam caught by Akismet) are left alone by Troll Trap — they are not graylist-tagged, do not trigger AI rewrites, and do not inflate trapped-comment statistics.
+Akismet handles automated spam; Troll Trap handles human trolls. Comments routed to Spam or Trash (including spam caught by Akismet) are left alone by Troll Trap — they are not graylist-tagged, do not trigger AI rewrites, and do not inflate trapped-comment statistics. Rescuing a false positive from Spam automatically evaluates it against your graylist.
 
 = Optional AI Rewrite (WordPress 7.0+) =
 
-On WordPress 7.0 or newer, you can optionally enable **AI Rewrite** using the built-in WordPress AI Client API (`wp_ai_client_prompt()`). Troll Trap never stores API keys or talks directly to a specific vendor — it uses whichever provider (Anthropic, OpenAI, Google, or a custom connector) you have configured under **Settings &gt; Connectors**.
+On WordPress 7.0 or newer, you can optionally enable **AI Rewrite** using the built-in WordPress AI Client API (`wp_ai_client_prompt()`). Troll Trap never stores API keys or talks directly to a specific vendor — it uses whichever provider (Anthropic, OpenAI, Google, or a custom connector) you have configured under **Settings &gt; Connectors**, and instructs the model to remove slurs, threats, harassment, and personal identifying information (PII) while rewriting in your chosen style.
 
 == Installation ==
 
@@ -53,19 +59,19 @@ On WordPress 7.0 or newer, you can optionally enable **AI Rewrite** using the bu
 
 = Does Troll Trap delete comments? =
 
-No. Troll Trap never deletes or hides comments. It transforms the displayed text of a comment while leaving the comment itself published and intact. Clearing the filter (via the per-comment dropdown or the Untrap bulk action) restores the original text.
+No. Troll Trap never deletes comments from your database. Depending on the filter you choose, it collapses, shadow-hides, obfuscates, or rewrites the displayed comment while preserving the original text. Clearing the filter (via the per-comment selector or the Untrap bulk action) restores the original text immediately.
 
 = Does it send my comments anywhere? =
 
-Not by default. The eight built-in filters run entirely on your own server. The optional AI Rewrite feature (WordPress 7.0+) is off unless you turn it on; when enabled, comments you manually assign the AI filter are sent through WordPress' built-in AI Client API to the provider you configured under Settings &gt; Connectors.
+Not by default. All ten built-in filters run entirely on your own server. The optional AI Rewrite feature (WordPress 7.0+) is off unless you turn it on; when enabled, comments you manually assign the AI filter are sent through WordPress' built-in AI Client API to the provider you configured under Settings &gt; Connectors.
 
-= Does it work with Akismet? =
+= Does it work with Akismet and WooCommerce? =
 
-Yes. Troll Trap leaves comments flagged as spam or trash untouched so Akismet can handle bot/link spam while Troll Trap handles human trolls.
+Yes. Troll Trap leaves comments flagged as spam or trash untouched so Akismet can handle bot/link spam while Troll Trap handles human trolls. By default it only evaluates standard reader comments (`comment_type` `comment` or empty), so WooCommerce order notes, pingbacks, and system action logs are never touched.
 
 = Who can apply or clear filters? =
 
-Only users who can moderate comments (Editors and Administrators by default).
+Only users who can moderate comments (Editors and Administrators by default). Users without `moderate_comments` see a read-only label in the Comments table.
 
 == Screenshots ==
 
@@ -77,15 +83,14 @@ Only users who can moderate comments (Editors and Administrators by default).
 
 = 1.0.0 =
 * First stable release.
-* Migrate optional AI Rewrite to the WordPress 7.0+ Core AI Client API (wp_ai_client_prompt() and Settings > Connectors) — provider-agnostic, with no API keys stored by Troll Trap, while keeping all eight built-in filters compatible with WordPress 6.5+.
-* Coexist cleanly with Akismet and WordPress spam/trash queues: skip graylist tagging and AI scheduling for spam/trashed comments, exclude them from Dashboard widget and CLI stats, and guard the Comments admin column against colliding with other plugins' custom columns.
-* Fix untagged/pre-existing comments displaying as trapped in the Comments admin column, and preserve comment_status filters on redirect.
-* Harden the Comment Allowlist: drop spoofable User-Agent matching and enforce exact, field-specific matching for emails, IPs, URLs, and author names.
-* Prevent the AI filter from leaking into automatic/bulk assignment surfaces (Default Filter, Severity Ladder, Bulk Mark as Troll, CLI mark), and protect reserved filter slugs ('none', 'llm') from third-party overwrites.
-* Tag comments inserted via wp_insert_comment(), run comment_text transforms at priority 8 (before make_clickable/wpautop) including on admin-ajax requests, and sanitize AI rewrites with comment-context KSES.
-* Expand Disemvowel to strip Latin-1 accented vowels, AE ligatures, and O-with-stroke (memoized for performance), enable UTF-8 case folding in graylist matching, and rename "Reverse Words" to "Reverse Letters".
-* Avoid invalidating cached AI rewrites on status-only comment edits (compare comment content hash), add a cron lock against duplicate concurrent rewrites, and sanitize every option in wp trolltrap import-settings.
-* Verify TROLLTRAP_VERSION in the release workflow and confirm compatibility through WordPress 7.2.
+* Migrate optional AI Rewrite to the WordPress 7.0+ Core AI Client API (wp_ai_client_prompt() and Settings > Connectors) — provider-agnostic, with no API keys stored by Troll Trap, abuse/PII redaction instructions, and cache invalidation hooks, while keeping all ten built-in filters compatible with WordPress 6.5+.
+* Add two serious, brand-safe moderation modes: **Collapse (disclosure)** (`<details>` disclosure toggle) and **Shadow-hide (author only)**, and update the default Graduated Severity ladder to Collapse -> Disemvowel -> Shadow-hide.
+* Add WCAG & SEO protections: optional visible **Front-end Moderation Notice** (screen-reader-accessible when hidden visually), `aria-hidden="true"` on garbled text, `data-nosnippet`, HTML-safe text-node transforms via `wp_html_split()`, and accessible Comments column controls (`aria-label`, text `Trapped` badge, explicit Apply button via AJAX, `aria-live` status, and read-only view for non-moderators).
+* Upgrade moderation triage on the Comments screen: add a **Trapped (N)** view tab linked from the Dashboard widget, eliminate nested `<form>` tags inside `#comments-form`, and add 1-click **Graylist author** (AJAX).
+* Harden graylist & allowlist security: normalize HTML tag splits, HTML5 entities, zero-width/soft-hyphen characters, NFD accents, and invalid UTF-8 before graylist matching; exempt authenticated moderators by default; block anonymous spoofing of registered users' allowlisted emails; enforce exact field-specific allowlist matching without User-Agent/body matching; and prevent disabling all algorithmic filters at once.
+* Scale & WordPress ecosystem polish: skip non-comment types (WooCommerce `order_note`, pingbacks, trackbacks), use sparse `wp_commentmeta` for clean comments, filter `get_comment_excerpt` and `comment_text_rss`, cache Dashboard widget stats in transients with automatic invalidation and `trolltrap_comment_filter_changed` / `trolltrap_ai_rewrite_cached` hooks, and integrate with WordPress Privacy Policy Guide and Personal Data Eraser.
+* Coexist cleanly with Akismet and WordPress spam/trash queues: skip spam/trashed comments on insert, AI scheduling, stats, and CLI scans, evaluate comments rescued from Spam via `unspammed_comment`, and keep wp-admin Quick Edit/Reply AJAX unobstructed.
+* Fix WordPress 6.7+ just-in-time textdomain loading notice by bootstrapping at `init` priority 5, and verify compatibility across WordPress 6.5–7.2 and PHP 8.0–8.3.
 
 = 1.0.0-alpha.7 =
 * Add wp trolltrap export-settings and import-settings (with --dry-run) so the plugin's configuration can be round-tripped between sites or saved as a backup.

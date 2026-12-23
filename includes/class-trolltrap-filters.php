@@ -31,7 +31,7 @@ class Mahangu_Troll_Trap_Filters {
 	 *
 	 * @var string[]
 	 */
-	private static $reserved = array( 'none', 'llm' );
+	private static $reserved = array( 'none', 'llm', 'collapse', 'shadow' );
 
 	/**
 	 * Register a filter.
