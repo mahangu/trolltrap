@@ -56,6 +56,9 @@ class Mahangu_Troll_Trap_CLI {
 
 		if ( '' === $slug ) {
 			$slug = (string) get_option( 'trolltrap_default_filter', 'piglatin' );
+			if ( ! in_array( $slug, $allowed, true ) && ! empty( $allowed ) ) {
+				$slug = $allowed[0];
+			}
 		}
 
 		if ( ! in_array( $slug, $allowed, true ) ) {
@@ -63,6 +66,8 @@ class Mahangu_Troll_Trap_CLI {
 		}
 
 		update_comment_meta( $comment_id, '_trolltrap_filter', $slug );
+		delete_comment_meta( $comment_id, '_trolltrap_allowed' );
+		Mahangu_Troll_Trap::notify_filter_changed( $comment_id, $slug );
 
 		WP_CLI::success( sprintf( 'Comment %d marked with filter: %s', $comment_id, $slug ) );
 	}
@@ -89,6 +94,7 @@ class Mahangu_Troll_Trap_CLI {
 		$comment_id = $this->require_comment( $args );
 
 		update_comment_meta( $comment_id, '_trolltrap_filter', 'none' );
+		Mahangu_Troll_Trap::notify_filter_changed( $comment_id, 'none' );
 
 		WP_CLI::success( sprintf( 'Comment %d untrapped.', $comment_id ) );
 	}
@@ -106,8 +112,8 @@ class Mahangu_Troll_Trap_CLI {
 	 * : The ID of the comment to re-evaluate. Required unless --all is set.
 	 *
 	 * [--all]
-	 * : Re-evaluate every comment on the site, in batches. Mutually exclusive
-	 *   with a positional comment ID.
+	 * : Re-evaluate every active (non-spam, non-trash) comment on the site,
+	 *   in batches. Mutually exclusive with a positional comment ID.
 	 *
 	 * [--batch-size=<n>]
 	 * : With --all, the number of comments to fetch per batch (default 200).
@@ -157,9 +163,8 @@ class Mahangu_Troll_Trap_CLI {
 
 		$progress = WP_CLI\Utils\make_progress_bar( sprintf( 'Re-evaluating %d comments', $total ), $total );
 
-		// Keyset-paginate by comment_ID so concurrent deletions during a long
-		// run cannot cause us to skip comments at a batch boundary the way
-		// offset/limit pagination would.
+		// Keyset-paginate by comment_ID across active (non-spam, non-trash)
+		// comments so counts match get_comments() and spam queues stay untouched.
 		global $wpdb;
 
 		$last_id   = 0;
@@ -169,7 +174,7 @@ class Mahangu_Troll_Trap_CLI {
 
 			$ids = $wpdb->get_col(
 				$wpdb->prepare(
-					"SELECT comment_ID FROM {$wpdb->comments} WHERE comment_ID > %d ORDER BY comment_ID ASC LIMIT %d",
+					"SELECT comment_ID FROM {$wpdb->comments} WHERE comment_ID > %d AND comment_approved NOT IN ( 'spam', 'trash', 'post-trashed' ) ORDER BY comment_ID ASC LIMIT %d",
 					$last_id,
 					$batch_size
 				)
@@ -346,8 +351,8 @@ class Mahangu_Troll_Trap_CLI {
 
 	/**
 	 * Shared implementation for dry-run-graylist and dry-run-allowlist. Reads
-	 * --keywords, --limit, --format, walks comments newest-first via keyset
-	 * pagination, and prints the matches.
+	 * --keywords, --limit, --format, walks active (non-spam, non-trash)
+	 * comments newest-first via keyset pagination, and prints the matches.
 	 *
 	 * @param array  $assoc_args Flag arguments from the public command.
 	 * @param string $mode       'graylist' or 'allowlist'.
@@ -382,7 +387,7 @@ class Mahangu_Troll_Trap_CLI {
 
 			$ids = $wpdb->get_col(
 				$wpdb->prepare(
-					"SELECT comment_ID FROM {$wpdb->comments} WHERE comment_ID < %d ORDER BY comment_ID DESC LIMIT %d",
+					"SELECT comment_ID FROM {$wpdb->comments} WHERE comment_ID < %d AND comment_approved NOT IN ( 'spam', 'trash', 'post-trashed' ) ORDER BY comment_ID DESC LIMIT %d",
 					$last_id,
 					$batch_size
 				)
@@ -562,6 +567,7 @@ class Mahangu_Troll_Trap_CLI {
 			'trolltrap_disabled_filters',
 			'trolltrap_graduated_enabled',
 			'trolltrap_severity_ladder',
+			'trolltrap_show_notice',
 			'trolltrap_ai_enabled',
 			'trolltrap_ai_style',
 			'trolltrap_ai_fallback',
@@ -597,6 +603,9 @@ class Mahangu_Troll_Trap_CLI {
 
 			case 'trolltrap_severity_ladder':
 				return $tt->settings->sanitize_severity_ladder( $value );
+
+			case 'trolltrap_show_notice':
+				return $tt->settings->sanitize_show_notice( is_scalar( $value ) ? (string) $value : '1' );
 
 			case 'trolltrap_ai_enabled':
 				return $tt->ai->sanitize_enabled( is_scalar( $value ) ? (string) $value : '0' );

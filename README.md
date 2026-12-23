@@ -8,27 +8,33 @@ Troll Trap's functionality is twofold.
 
 ## 1. Filter incoming comments automatically
 
-The Comment Graylist under **Settings > Discussion > Troll Trap** works like WordPress' built-in Disallowed Comment Keys, checking the content, author name, URL, email, IP address and user agent of every new comment (including imports via `wp_insert_comment`). When a comment matches a keyword, the default Troll Trap filter — or a graduated severity ladder based on match count — is applied to it automatically.
+The Comment Graylist under **Settings > Discussion > Troll Trap** works like WordPress' built-in Disallowed Comment Keys, checking the content, author name, URL, email, IP address and user agent of every new comment (including imports via `wp_insert_comment`). Matching normalizes HTML tag splits, HTML entities, zero-width characters, soft hyphens, and decomposed Unicode accents so simple evasion tricks fail. When a comment matches, the default Troll Trap filter — or a graduated severity ladder based on match count — is applied automatically.
 
 ![The Troll Trap and Troll Trap AI settings under Settings > Discussion](.wordpress-org/screenshot-1.png)
 
-Each matched comment is transformed by one of eight built-in filters — pig latin, leetspeak, mocking case, uwu, reverse letters, ROT13, disemvowel (ASCII and Latin-1 accented vowels), or zalgo. Developers can register their own.
+Ten built-in filters ship out of the box — from brand-safe moderation modes to playful obfuscation:
 
-On **WordPress 7.0+**, an optional **AI Rewrite** filter uses the built-in WordPress AI Client API (`wp_ai_client_prompt()`) to rewrite individually assigned comments in any style you describe (Klingon, Shakespearean, …) using whichever provider you have configured under **Settings > Connectors** — no API keys are stored by Troll Trap.
+- **Collapse (disclosure)** — wraps the comment in an accessible `<details>` toggle with `data-nosnippet`.
+- **Shadow-hide (author only)** — hides the comment from other readers and RSS feeds while keeping it visible to its original author and moderators.
+- **Piglatin**, **Leetspeak**, **Mocking Case**, **uwu**, **Reverse Letters**, **ROT13**, **Disemvowel** (ASCII + Latin-1 + NFD accented vowels), and **Zalgo**.
 
-A **Comment Allowlist** sits alongside the graylist for trusted emails, IPs, URLs, or author names. Each entry is matched **exactly** against its own author field (never the comment body or `User-Agent` header), so trusted authors bypass the graylist without exposing substring or header-spoofing bypasses.
+On **WordPress 7.0+**, an optional **AI Rewrite** filter uses the built-in WordPress AI Client API (`wp_ai_client_prompt()`) to rewrite individually assigned comments in any style you describe (Klingon, Shakespearean, …) using whichever provider you have configured under **Settings > Connectors** — no API keys are stored by Troll Trap, and the system prompt instructs the model to remove slurs, threats, harassment, and PII.
 
-Comments already routed to **Spam** or **Trash** (for example, spam caught by **Akismet**) are left untouched by Troll Trap so bot spam stays in Spam while Troll Trap handles human trolls.
+A **Comment Allowlist** sits alongside the graylist for trusted emails, IPs, URLs, or author names. Each entry is matched **exactly** against its own author field (never the comment body or `User-Agent` header), and allowlisted emails belonging to registered WordPress users require authentication as that user. Authenticated moderators are exempt from automatic graylist trapping by default.
+
+Comments already routed to **Spam** or **Trash** (for example, spam caught by **Akismet**) and non-comment types (such as WooCommerce `order_note` entries, pingbacks, and trackbacks) are left untouched. Clean comments leave zero rows in `wp_commentmeta`.
 
 ![Trapped comments obfuscated for readers, ordinary comments left untouched](.wordpress-org/screenshot-3.png)
 
-## 2. Filter existing comments manually
+## 2. Triage comments quickly in wp-admin
 
-Apply the same obfuscation filters to any existing comment from the Comments panel — one comment at a time, or in bulk with the **Mark as Troll**, **Untrap**, and **Re-evaluate against graylist** bulk actions. The Comments column shows which graylist keywords each trapped comment matched and whether the AI rewrite (if used) is ready, pending, or failed.
+- Jump straight to the **Trapped** tab on the Comments screen (linked from the cached **Troll Trap** Dashboard widget).
+- Change any comment's filter in place via AJAX with an accessible `Apply` button and `aria-live` confirmation, or graylist a repeat offender's email/IP in one click via **Graylist author**.
+- Use the **Mark as Troll**, **Untrap**, and **Re-evaluate against graylist** bulk actions across multiple comments at once.
 
 ![The Troll Trap Filter column on the Comments screen](.wordpress-org/screenshot-2.png)
 
-Troll Trap creates a level of comment moderation between `Approved` and `Unapproved`, letting you keep a comment visible on your site while making its content inaccessible to your readers.
+Trapped comments also filter **comment excerpts** (Latest Comments block / widget) and **RSS comment feeds** (`/comments/feed/`), preserve allowed HTML tags safely via `wp_html_split()`, wrap obfuscated text with WCAG-friendly moderation notices + `aria-hidden="true"` + `data-nosnippet`, and integrate with WordPress **Privacy Policy Guide** and **Personal Data Eraser** tools.
 
 ## WP-CLI
 
@@ -51,17 +57,21 @@ wp trolltrap import-settings --file=trolltrap.json [--dry-run]
 
 `dry-run-graylist` and `dry-run-allowlist` are particularly useful for testing candidate keyword lists against existing comments before committing them to the live settings.
 
-## Theming
+## Theming & Hooks
 
-Trapped comments get extra CSS classes on the comment wrapper so themes can style them distinctly:
+Trapped comments get extra CSS classes on the comment wrapper and inner notice elements so themes can style them distinctly:
 
 - `trolltrap-trapped` — present on every trapped comment.
-- `trolltrap-filter-<slug>` — the specific filter assigned (e.g. `trolltrap-filter-zalgo`).
+- `trolltrap-filter-<slug>` — the specific filter assigned (e.g. `trolltrap-filter-collapse`, `trolltrap-filter-disemvowel`).
 - `trolltrap-ai-failed` — present when the AI rewrite exhausted its retries; the front end shows the fallback filter.
+- `.trolltrap-collapsed`, `.trolltrap-notice`, `.trolltrap-obfuscated`, `.trolltrap-rewritten` — inner semantic wrappers.
 
-## Extending
+Key developer hooks:
 
-Third-party plugins can register their own filters on the `trolltrap_register_filters` action:
+- `trolltrap_register_filters` — register custom filters on the registry.
+- `trolltrap_comment_filter_changed` / `trolltrap_ai_rewrite_cached` — purge page caches when a comment's moderation state or AI rewrite updates.
+- `trolltrap_comment_types` — filter which `comment_type` values are evaluated automatically (defaults to `['', 'comment']`).
+- `trolltrap_exempt_moderators`, `trolltrap_notice_text`, `trolltrap_collapse_summary`, `trolltrap_shadow_visible_to_viewer`, `trolltrap_ai_prompt_builder`.
 
 ```php
 add_action( 'trolltrap_register_filters', function ( $registry ) {

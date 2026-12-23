@@ -112,7 +112,18 @@ class Mahangu_Troll_Trap_Convert {
 			}
 		}
 
-		return str_replace( $vowels, '', (string) $text );
+		$input = (string) $text;
+
+		// Normalize NFD decomposed accented vowels (e.g. 'e' + U+0301) to NFC
+		// so they are stripped cleanly without leaving orphaned combining marks.
+		if ( class_exists( 'Normalizer' ) ) {
+			$nfc = Normalizer::normalize( $input, Normalizer::FORM_C );
+			if ( is_string( $nfc ) ) {
+				$input = $nfc;
+			}
+		}
+
+		return str_replace( $vowels, '', $input );
 	}
 
 	/**
@@ -235,5 +246,34 @@ class Mahangu_Troll_Trap_Convert {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Plain-text preview representation for the Collapse (disclosure) mode.
+	 * Front-end rendering wraps the comment in an accessible <details> element.
+	 *
+	 * @param string $text The text (unused in preview summary).
+	 * @return string
+	 */
+	public function collapse( $text ) {
+
+		unset( $text );
+
+		return __( '[Comment collapsed by moderation — click to view]', 'troll-trap' );
+	}
+
+	/**
+	 * Plain-text preview representation for the Shadow-hide (author-only) mode.
+	 * Front-end rendering keeps the comment visible to its author and moderators
+	 * while hiding it from every other visitor.
+	 *
+	 * @param string $text The text (unused in preview summary).
+	 * @return string
+	 */
+	public function shadow( $text ) {
+
+		unset( $text );
+
+		return __( '[Shadow-hidden — visible only to the comment author and moderators]', 'troll-trap' );
 	}
 }

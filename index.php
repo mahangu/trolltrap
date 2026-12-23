@@ -26,7 +26,7 @@ function mahangu_troll_trap() {
 	return Mahangu_Troll_Trap::instance();
 }
 
-add_action( 'plugins_loaded', 'mahangu_troll_trap' );
+add_action( 'init', 'mahangu_troll_trap', 5 );
 
 /**
  * Add a "Settings" shortcut to the plugin's row on the Plugins screen, since

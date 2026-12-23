@@ -22,11 +22,14 @@ function trolltrap_uninstall_site() {
 	delete_option( 'trolltrap_disabled_filters' );
 	delete_option( 'trolltrap_graduated_enabled' );
 	delete_option( 'trolltrap_severity_ladder' );
+	delete_option( 'trolltrap_show_notice' );
 	delete_option( 'trolltrap_ai_enabled' );
 	delete_option( 'trolltrap_ai_key' );   // Legacy alpha option cleanup.
 	delete_option( 'trolltrap_ai_model' ); // Legacy alpha option cleanup.
 	delete_option( 'trolltrap_ai_style' );
 	delete_option( 'trolltrap_ai_fallback' );
+
+	delete_transient( 'trolltrap_dashboard_stats' );
 
 	// Remove the plugin's comment meta from every comment ($delete_all = true).
 	delete_metadata( 'comment', 0, '_trolltrap_filter', '', true );
