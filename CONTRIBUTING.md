@@ -30,7 +30,7 @@ phpcs.xml.dist                       WPCS configuration.
 1. Clone the repo into a fresh WordPress install:
 
    ```
-   git clone https://github.com/mahangu/troll-trap.git wp-content/plugins/troll-trap
+   git clone https://github.com/mahangu/trolltrap.git wp-content/plugins/troll-trap
    ```
 
 2. Activate the plugin from the WordPress admin **Plugins** screen, or via WP-CLI:

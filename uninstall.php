@@ -23,8 +23,8 @@ function trolltrap_uninstall_site() {
 	delete_option( 'trolltrap_graduated_enabled' );
 	delete_option( 'trolltrap_severity_ladder' );
 	delete_option( 'trolltrap_ai_enabled' );
-	delete_option( 'trolltrap_ai_key' );
-	delete_option( 'trolltrap_ai_model' );
+	delete_option( 'trolltrap_ai_key' );   // Legacy alpha option cleanup.
+	delete_option( 'trolltrap_ai_model' ); // Legacy alpha option cleanup.
 	delete_option( 'trolltrap_ai_style' );
 	delete_option( 'trolltrap_ai_fallback' );
 
@@ -34,6 +34,7 @@ function trolltrap_uninstall_site() {
 	delete_metadata( 'comment', 0, '_trolltrap_matched_keywords', '', true );
 	delete_metadata( 'comment', 0, '_trolltrap_allowed', '', true );
 	delete_metadata( 'comment', 0, '_trolltrap_llm_text', '', true );
+	delete_metadata( 'comment', 0, '_trolltrap_llm_source_hash', '', true );
 	delete_metadata( 'comment', 0, '_trolltrap_llm_attempts', '', true );
 
 	// Drop any queued AI rewrite jobs.

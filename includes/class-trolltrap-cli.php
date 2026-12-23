@@ -52,14 +52,14 @@ class Mahangu_Troll_Trap_CLI {
 
 		$tt      = mahangu_troll_trap();
 		$slug    = isset( $assoc_args['filter'] ) ? sanitize_key( $assoc_args['filter'] ) : '';
-		$allowed = array_keys( $tt->filters->enabled() );
+		$allowed = array_keys( $tt->filters->assignable() );
 
 		if ( '' === $slug ) {
 			$slug = (string) get_option( 'trolltrap_default_filter', 'piglatin' );
 		}
 
 		if ( ! in_array( $slug, $allowed, true ) ) {
-			WP_CLI::error( sprintf( "Unknown or non-transforming filter '%s'. Run `wp trolltrap filters` to list available slugs.", $slug ) );
+			WP_CLI::error( sprintf( "Unknown or non-assignable filter '%s'. Run `wp trolltrap filters` to list available slugs.", $slug ) );
 		}
 
 		update_comment_meta( $comment_id, '_trolltrap_filter', $slug );
@@ -133,6 +133,8 @@ class Mahangu_Troll_Trap_CLI {
 			$comment_id = $this->require_comment( $args );
 
 			delete_comment_meta( $comment_id, '_trolltrap_llm_text' );
+			delete_comment_meta( $comment_id, '_trolltrap_llm_source_hash' );
+			delete_comment_meta( $comment_id, '_trolltrap_llm_attempts' );
 
 			mahangu_troll_trap()->comments_tag( $comment_id );
 
@@ -180,6 +182,8 @@ class Mahangu_Troll_Trap_CLI {
 			foreach ( $ids as $cid ) {
 				$cid = (int) $cid;
 				delete_comment_meta( $cid, '_trolltrap_llm_text' );
+				delete_comment_meta( $cid, '_trolltrap_llm_source_hash' );
+				delete_comment_meta( $cid, '_trolltrap_llm_attempts' );
 				$tt->comments_tag( $cid );
 				++$processed;
 				$progress->tick();
@@ -245,6 +249,7 @@ class Mahangu_Troll_Trap_CLI {
 	public function status( $args, $assoc_args ) {
 
 		$comment_id = $this->require_comment( $args );
+		$format     = $this->resolve_format( $assoc_args );
 
 		$tt    = mahangu_troll_trap();
 		$slug  = (string) get_comment_meta( $comment_id, '_trolltrap_filter', true );
@@ -267,8 +272,6 @@ class Mahangu_Troll_Trap_CLI {
 			'matched_keywords'  => is_array( $kws ) ? implode( ', ', $kws ) : '',
 			'ai_rewrite_status' => $ai,
 		);
-
-		$format = isset( $assoc_args['format'] ) ? $assoc_args['format'] : 'table';
 
 		WP_CLI\Utils\format_items( $format, array( $row ), array_keys( $row ) );
 	}
@@ -304,7 +307,7 @@ class Mahangu_Troll_Trap_CLI {
 	public function dry_run_graylist( $args, $assoc_args ) {
 
 		unset( $args );
-		$this->run_dry_run( $assoc_args, null, 'graylist' );
+		$this->run_dry_run( $assoc_args, 'graylist' );
 	}
 
 	/**
@@ -312,15 +315,13 @@ class Mahangu_Troll_Trap_CLI {
 	 * writing anything. Useful for sanity-checking a trusted-author list
 	 * before pasting it into Settings > Discussion > Comment Allowlist.
 	 *
-	 * Like the production allowlist, matching is restricted to author
-	 * identity fields (name, email, URL, IP, user agent) and deliberately
-	 * excludes the comment body, so the dry run reflects what the live
-	 * allowlist would actually do.
+	 * Uses the exact same field-specific matcher as the live allowlist (exact
+	 * email, IP, URL, or author name — never comment body or User-Agent).
 	 *
 	 * ## OPTIONS
 	 *
 	 * --keywords=<list>
-	 * : Comma-separated keyword list to test. Required.
+	 * : Comma-separated entry list to test. Required.
 	 *
 	 * [--limit=<n>]
 	 * : Maximum number of matching comments to show (default 20). Pass 0 for
@@ -340,21 +341,18 @@ class Mahangu_Troll_Trap_CLI {
 	public function dry_run_allowlist( $args, $assoc_args ) {
 
 		unset( $args );
-		$this->run_dry_run( $assoc_args, Mahangu_Troll_Trap::allowlist_match_fields(), 'allowlist' );
+		$this->run_dry_run( $assoc_args, 'allowlist' );
 	}
 
 	/**
 	 * Shared implementation for dry-run-graylist and dry-run-allowlist. Reads
 	 * --keywords, --limit, --format, walks comments newest-first via keyset
-	 * pagination, and prints the matches. $fields=null delegates to the
-	 * everything-scanned match_keywords; a non-null array narrows via
-	 * match_keywords_in.
+	 * pagination, and prints the matches.
 	 *
-	 * @param array       $assoc_args Flag arguments from the public command.
-	 * @param string[]|null $fields    Optional restricted field set.
-	 * @param string      $label      'graylist' or 'allowlist' for the summary line.
+	 * @param array  $assoc_args Flag arguments from the public command.
+	 * @param string $mode       'graylist' or 'allowlist'.
 	 */
-	private function run_dry_run( $assoc_args, $fields, $label ) {
+	private function run_dry_run( $assoc_args, $mode ) {
 
 		if ( empty( $assoc_args['keywords'] ) ) {
 			WP_CLI::error( 'Missing required --keywords=<comma-separated list>.' );
@@ -371,7 +369,7 @@ class Mahangu_Troll_Trap_CLI {
 		}
 
 		$limit  = isset( $assoc_args['limit'] ) ? max( 0, (int) $assoc_args['limit'] ) : 20;
-		$format = isset( $assoc_args['format'] ) ? $assoc_args['format'] : 'table';
+		$format = $this->resolve_format( $assoc_args );
 
 		global $wpdb;
 
@@ -404,9 +402,9 @@ class Mahangu_Troll_Trap_CLI {
 					continue;
 				}
 
-				$hit = null === $fields
-					? Mahangu_Troll_Trap::match_keywords( $comment, $words )
-					: Mahangu_Troll_Trap::match_keywords_in( $comment, $words, $fields );
+				$hit = 'allowlist' === $mode
+					? Mahangu_Troll_Trap::match_allowlist( $comment, $words )
+					: Mahangu_Troll_Trap::match_keywords( $comment, $words );
 
 				if ( empty( $hit ) ) {
 					continue;
@@ -428,7 +426,7 @@ class Mahangu_Troll_Trap_CLI {
 		}
 
 		if ( empty( $rows ) ) {
-			WP_CLI::success( sprintf( 'No existing comments match the supplied %s.', $label ) );
+			WP_CLI::success( sprintf( 'No existing comments match the supplied %s.', $mode ) );
 			return;
 		}
 
@@ -437,7 +435,7 @@ class Mahangu_Troll_Trap_CLI {
 		WP_CLI::log(
 			$limit > 0 && $matched_count >= $limit
 				? sprintf( 'Showing first %d match(es). Run with --limit=0 for the full list.', $limit )
-				: sprintf( '%d comment(s) would match this %s.', $matched_count, $label )
+				: sprintf( '%d comment(s) would match this %s.', $matched_count, $mode )
 		);
 	}
 
@@ -459,6 +457,9 @@ class Mahangu_Troll_Trap_CLI {
 	 */
 	public function filters( $args, $assoc_args ) {
 
+		unset( $args );
+
+		$format   = $this->resolve_format( $assoc_args );
 		$registry = mahangu_troll_trap()->filters;
 		$rows     = array();
 
@@ -471,14 +472,12 @@ class Mahangu_Troll_Trap_CLI {
 			);
 		}
 
-		$format = isset( $assoc_args['format'] ) ? $assoc_args['format'] : 'table';
-
 		WP_CLI\Utils\format_items( $format, $rows, array( 'slug', 'name', 'severity', 'transforms' ) );
 	}
 
 	/**
-	 * Show how many comments are currently on each Troll Trap filter, plus
-	 * the count of allowlisted comments. Quick operational snapshot.
+	 * Show how many active (non-spam, non-trash) comments are currently on each
+	 * Troll Trap filter, plus the count of allowlisted comments.
 	 *
 	 * ## OPTIONS
 	 *
@@ -497,12 +496,14 @@ class Mahangu_Troll_Trap_CLI {
 
 		unset( $args );
 
+		$format = $this->resolve_format( $assoc_args );
+
 		global $wpdb;
 
-		// One COUNT per filter slug currently in commentmeta.
+		// One COUNT per filter slug across non-spam, non-trashed comments.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT meta_value AS filter_slug, COUNT(*) AS comment_count FROM {$wpdb->commentmeta} WHERE meta_key = %s GROUP BY meta_value ORDER BY comment_count DESC",
+				"SELECT m.meta_value AS filter_slug, COUNT(*) AS comment_count FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE m.meta_key = %s AND c.comment_approved NOT IN ( 'spam', 'trash', 'post-trashed' ) GROUP BY m.meta_value ORDER BY comment_count DESC",
 				'_trolltrap_filter'
 			),
 			ARRAY_A
@@ -510,14 +511,14 @@ class Mahangu_Troll_Trap_CLI {
 
 		$untagged = (int) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM {$wpdb->comments} c WHERE NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} m WHERE m.comment_id = c.comment_ID AND m.meta_key = %s )",
+				"SELECT COUNT(*) FROM {$wpdb->comments} c WHERE c.comment_approved NOT IN ( 'spam', 'trash', 'post-trashed' ) AND NOT EXISTS ( SELECT 1 FROM {$wpdb->commentmeta} m WHERE m.comment_id = c.comment_ID AND m.meta_key = %s )",
 				'_trolltrap_filter'
 			)
 		);
 
 		$allowlisted = (int) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM {$wpdb->commentmeta} WHERE meta_key = %s",
+				"SELECT COUNT(*) FROM {$wpdb->commentmeta} m INNER JOIN {$wpdb->comments} c ON c.comment_ID = m.comment_id WHERE m.meta_key = %s AND c.comment_approved NOT IN ( 'spam', 'trash', 'post-trashed' )",
 				'_trolltrap_allowed'
 			)
 		);
@@ -544,15 +545,11 @@ class Mahangu_Troll_Trap_CLI {
 			'count'  => $allowlisted,
 		);
 
-		$format = isset( $assoc_args['format'] ) ? $assoc_args['format'] : 'table';
-
 		WP_CLI\Utils\format_items( $format, $out, array( 'filter', 'count' ) );
 	}
 
 	/**
-	 * The Troll Trap options that are safe to export and import. Deliberately
-	 * excludes 'trolltrap_ai_key' so a secret never leaves the source site
-	 * through this command.
+	 * The Troll Trap options that are safe to export and import.
 	 *
 	 * @return string[]
 	 */
@@ -566,19 +563,61 @@ class Mahangu_Troll_Trap_CLI {
 			'trolltrap_graduated_enabled',
 			'trolltrap_severity_ladder',
 			'trolltrap_ai_enabled',
-			'trolltrap_ai_model',
 			'trolltrap_ai_style',
 			'trolltrap_ai_fallback',
 		);
 	}
 
 	/**
-	 * Dump every Troll Trap option (except the API key) to JSON on stdout
-	 * or a file. Pairs with import-settings for moving config between sites.
+	 * Run the matching plugin sanitizer for an imported option so CLI imports
+	 * enforce the exact same validation rules as Settings > Discussion even
+	 * when admin_init has not fired.
 	 *
-	 * The Anthropic API key is deliberately excluded: secrets shouldn't be
-	 * round-tripped through file artifacts. Set the key on the target site
-	 * via wp-config.php (TROLLTRAP_ANTHROPIC_KEY) or the settings screen.
+	 * @param string $name  Exportable option name.
+	 * @param mixed  $value Raw value decoded from JSON.
+	 * @return mixed Sanitized option value.
+	 */
+	public static function sanitize_imported_option( $name, $value ) {
+
+		$tt = mahangu_troll_trap();
+
+		switch ( $name ) {
+			case 'trolltrap_words':
+			case 'trolltrap_allowed':
+				return is_scalar( $value ) ? sanitize_textarea_field( (string) $value ) : '';
+
+			case 'trolltrap_default_filter':
+				return $tt->settings->sanitize_default_filter( is_scalar( $value ) ? (string) $value : '' );
+
+			case 'trolltrap_disabled_filters':
+				return $tt->settings->sanitize_disabled_filters( $value );
+
+			case 'trolltrap_graduated_enabled':
+				return $tt->settings->sanitize_graduated_enabled( is_scalar( $value ) ? (string) $value : '0' );
+
+			case 'trolltrap_severity_ladder':
+				return $tt->settings->sanitize_severity_ladder( $value );
+
+			case 'trolltrap_ai_enabled':
+				return $tt->ai->sanitize_enabled( is_scalar( $value ) ? (string) $value : '0' );
+
+			case 'trolltrap_ai_style':
+				return is_scalar( $value ) ? sanitize_text_field( (string) $value ) : 'Shakespearean English';
+
+			case 'trolltrap_ai_fallback':
+				return $tt->ai->sanitize_fallback( is_scalar( $value ) ? (string) $value : 'disemvowel' );
+
+			default:
+				return $value;
+		}
+	}
+
+	/**
+	 * Dump every Troll Trap option to JSON on stdout or a file. Pairs with
+	 * import-settings for moving config between sites.
+	 *
+	 * AI provider credentials live in WordPress Core's Settings > Connectors
+	 * rather than Troll Trap options, so no API keys are included in exports.
 	 *
 	 * ## OPTIONS
 	 *
@@ -627,9 +666,8 @@ class Mahangu_Troll_Trap_CLI {
 	/**
 	 * Restore Troll Trap settings from a JSON file produced by export-settings.
 	 *
-	 * Existing options are overwritten with the values from the file; options
-	 * not present in the file are left untouched. Unknown option names in the
-	 * file are silently skipped.
+	 * Every imported value is passed through the plugin's registered option
+	 * sanitizers before saving. Unknown option names in the file are skipped.
 	 *
 	 * ## OPTIONS
 	 *
@@ -690,9 +728,10 @@ class Mahangu_Troll_Trap_CLI {
 				continue;
 			}
 
-			$current = get_option( $name );
+			$sanitized = self::sanitize_imported_option( $name, $value );
+			$current   = get_option( $name );
 
-			if ( $current === $value ) {
+			if ( $current === $sanitized ) {
 				++$unchanged;
 				if ( $dry_run ) {
 					WP_CLI::log( sprintf( 'unchanged: %s', $name ) );
@@ -703,7 +742,7 @@ class Mahangu_Troll_Trap_CLI {
 			if ( $dry_run ) {
 				WP_CLI::log( sprintf( 'changed:   %s', $name ) );
 			} else {
-				update_option( $name, $value );
+				update_option( $name, $sanitized );
 			}
 			++$applied;
 		}
@@ -731,6 +770,24 @@ class Mahangu_Troll_Trap_CLI {
 		if ( ! empty( $unknown ) ) {
 			WP_CLI::log( 'Skipped: ' . implode( ', ', $unknown ) );
 		}
+	}
+
+	/**
+	 * Validate the --format flag against the supported WP-CLI output formats.
+	 *
+	 * @param array $assoc_args Flag arguments.
+	 * @return string Valid format name.
+	 */
+	private function resolve_format( $assoc_args ) {
+
+		$format  = isset( $assoc_args['format'] ) ? sanitize_key( (string) $assoc_args['format'] ) : 'table';
+		$allowed = array( 'table', 'csv', 'json', 'yaml' );
+
+		if ( ! in_array( $format, $allowed, true ) ) {
+			WP_CLI::error( sprintf( "Invalid --format '%s'. Expected one of: %s.", $format, implode( ', ', $allowed ) ) );
+		}
+
+		return $format;
 	}
 
 	/**
